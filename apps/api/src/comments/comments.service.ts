@@ -22,15 +22,18 @@ export class CommentsService {
     const comment = await this.prisma.comment.create({
       data: { body: input.body, ticketId, createdById: user.id },
     });
-    await this.notifications.enqueue({
-      type: 'comment.created',
-      ticketId,
-      ticketKey: `${ticket.project.key}-${ticket.number}`,
-      ticketTitle: ticket.title,
-      recipientEmail: user.email,
-      recipientName: user.name,
-      commentBody: comment.body,
-    });
+    await this.notifications.enqueue(
+      {
+        type: 'comment.created',
+        ticketId,
+        ticketKey: `${ticket.project.key}-${ticket.number}`,
+        ticketTitle: ticket.title,
+        recipientEmail: user.email,
+        recipientName: user.name,
+        commentBody: comment.body,
+      },
+      `comment.created-${comment.id}`,
+    );
     return comment;
   }
 

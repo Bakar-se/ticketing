@@ -1,7 +1,7 @@
-import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
-import { startAuthEmailWorker } from "./auth-emails";
+import { buildAuthEmail } from "./auth-emails";
+import { startEmailWorker } from "./email-worker";
 
 // Same shape as the api's job. Deliberately duplicated: no shared package between services.
 // New fields are optional: jobs queued by an older api version may not have them.
@@ -71,37 +71,29 @@ const transport = nodemailer.createTransport({
   host: process.env.SMTP_HOST ?? "localhost",
   port: Number(process.env.SMTP_PORT ?? 1025),
   secure: false, // Mailpit speaks plain SMTP with no auth
+  // Nodemailer waits minutes by default. Give up sooner, so an email in
+  // progress at shutdown settles within stop_grace_period in docker-compose.yml.
+  connectionTimeout: 5_000,
+  greetingTimeout: 5_000,
+  socketTimeout: 10_000,
 });
 
-const worker = new Worker<NotificationJob>(
-  "notifications", // must match the queue name in the api
-  async (job) => {
-    const { subject, text } = buildEmail(job.data);
-    await transport.sendMail({
-      from: process.env.MAIL_FROM ?? "tickets@trackbit.local",
-      to: job.data.recipientEmail,
-      subject,
-      text,
-    });
-  },
-  { connection, concurrency: 5 },
-);
+const workers = [
+  // Queue names must match the ones in apps/api and apps/auth
+  startEmailWorker("notifications", buildEmail, connection, transport),
+  startEmailWorker("auth-emails", buildAuthEmail, connection, transport),
+];
 
-worker.on("completed", (job) =>
-  console.log(`sent ${job.name} (job ${job.id})`),
-);
-worker.on("failed", (job, err) =>
-  console.error(`job ${job?.id} failed: ${err.message}`),
-);
-console.log('notifications worker listening on queue "notifications"');
-
-const authWorker = startAuthEmailWorker(connection, transport);
-
-// Kubernetes sends SIGTERM when it stops a pod: finish the current job, then exit
+// Kubernetes sends SIGTERM when it stops a pod: finish the current jobs, then exit
 const shutdown = async () => {
-  await worker.close();
+  // With Redis away, close() never returns. Stay inside stop_grace_period.
+  setTimeout(() => {
+    console.error("shutdown timed out, exiting anyway");
+    process.exit(1);
+  }, 20_000);
+  await Promise.all(workers.map((worker) => worker.close()));
   await connection.quit();
   process.exit(0);
 };
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
