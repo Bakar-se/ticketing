@@ -1,6 +1,3 @@
-import { Worker, type ConnectionOptions } from "bullmq";
-import type { Transporter } from "nodemailer";
-
 type Recipient = { recipientEmail: string; recipientName: string };
 
 // Job shapes must match what apps/auth queues
@@ -65,23 +62,4 @@ export function buildAuthEmail(d: AuthEmailJob): { subject: string; text: string
         ].join("\n"),
       };
   }
-}
-
-export function startAuthEmailWorker(
-  connection: ConnectionOptions,
-  transport: Transporter,
-) {
-  return new Worker<AuthEmailJob>(
-    "auth-emails", // must match AUTH_EMAIL_QUEUE in apps/auth
-    async (job) => {
-      const { subject, text } = buildAuthEmail(job.data);
-      await transport.sendMail({
-        from: process.env.MAIL_FROM ?? "tickets@trackbit.local",
-        to: job.data.recipientEmail,
-        subject,
-        text,
-      });
-    },
-    { connection, concurrency: 5 },
-  );
 }

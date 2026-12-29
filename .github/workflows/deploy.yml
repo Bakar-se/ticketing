@@ -14,6 +14,11 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      redis: # the notifications tests run the worker against it
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,10 +27,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint --workspaces --if-present
+      # The type checks need these generated files, which aren't in git
+      - run: npx next typegen
+        working-directory: apps/web
+      - run: npx prisma generate
+        working-directory: apps/auth
+        env:
+          DATABASE_URL: postgresql://build:build@localhost:5432/build # never connected to
+      - run: npx prisma generate
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://build:build@localhost:5432/build
       - run: npx tsc --noEmit -p apps/web
       - run: npx tsc --noEmit -p apps/auth
       - run: npx tsc --noEmit -p apps/api
+      - run: npx tsc --noEmit -p apps/notifications
       - run: npm test --workspace apps/web --if-present
+      - run: npm test --workspace apps/notifications
+      - run: node --experimental-vm-modules ../../node_modules/jest/bin/jest.js src/queue
+        working-directory: apps/api
 
   build:
     needs: check

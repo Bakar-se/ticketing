@@ -187,7 +187,7 @@ export class MembershipService {
         expiresAt: new Date(sentAt.getTime() + INVITE_MS),
       },
     });
-    return this.markDelivery(invite.id, project.name, projectId, email);
+    return this.markDelivery(invite.id, project.name, projectId, email, sentAt);
   }
 
   async resend(userId: string, projectId: string, inviteId: string) {
@@ -205,7 +205,7 @@ export class MembershipService {
         sendFailed: false,
       },
     });
-    return this.markDelivery(invite.id, project.name, projectId, invite.email);
+    return this.markDelivery(invite.id, project.name, projectId, invite.email, sentAt);
   }
 
   async cancel(userId: string, projectId: string, inviteId: string) {
@@ -310,13 +310,18 @@ export class MembershipService {
     projectName: string,
     projectId: string,
     email: string,
+    sentAt: Date,
   ) {
-    const queued = await this.notifications.enqueue({
-      type: 'project.invite',
-      recipientEmail: email,
-      projectName,
-      boardUrl: `${process.env.WEB_ORIGIN ?? 'http://localhost:3000'}/projects/${projectId}`,
-    });
+    const queued = await this.notifications.enqueue(
+      {
+        type: 'project.invite',
+        recipientEmail: email,
+        projectName,
+        boardUrl: `${process.env.WEB_ORIGIN ?? 'http://localhost:3000'}/projects/${projectId}`,
+      },
+      // A resend is a new email, so it gets a new id
+      `project.invite-${inviteId}-${sentAt.getTime()}`,
+    );
     return this.prisma.projectInvite.update({
       where: { id: inviteId },
       data: { sendFailed: !queued },

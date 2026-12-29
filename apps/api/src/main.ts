@@ -14,6 +14,7 @@ async function bootstrap() {
     origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000',
     credentials: true,
   });
+  app.enableShutdownHooks(); // close the queue and database on SIGTERM
   await app.listen(process.env.PORT ?? 4000);
 }
 void bootstrap();

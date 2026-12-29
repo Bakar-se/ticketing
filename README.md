@@ -58,10 +58,14 @@ Creating a ticket shows how the pieces meet:
 3. A global NestJS guard forwards that cookie to `GET /api/auth/get-session` and attaches `{ id, email, name }` to the request. Routes opt out with a `@Public()` decorator. Health checks are public; everything else is not.
 4. A Zod pipe validates and strips the body at the controller. Unknown fields are dropped. Story points must be one of `1, 2, 3, 5, 8, 13`.
 5. Inside one transaction the API increments `Project.ticketCounter` and inserts the ticket with that number, so `WEB-12` cannot be issued twice.
-6. The API enqueues a `ticket.created` job and returns the ticket. If Redis is down, the error is logged and the request still succeeds: the ticket is already saved.
+6. The API enqueues a `ticket.created` job and returns the ticket. If Redis is down, the request waits at most a second for it, logs the error, and still succeeds: the ticket is already saved, but that email is not sent.
 7. The worker renders the email and sends it over SMTP. Failed jobs retry with exponential backoff.
 
-Password reset, email verification, and email change follow the same queue, on a separate `auth-emails` channel. The auth handler does not wait for the enqueue, so response time does not reveal whether an email has an account. Jobs that fail keep their one-time link for a limited time, then Redis drops them. A worker only knows the email types it was built with, so deploy notifications before auth when a new type is added.
+Password reset, email verification, and email change follow the same queue, on a separate `auth-emails` channel. The auth handler does not wait for the enqueue, so response time does not reveal whether an email has an account. If Redis is down, auth keeps trying for a minute before it drops the email and logs that it did. A worker only knows the email types it was built with, so deploy notifications before auth when a new type is added.
+
+One-time links sit in Redis as clear text. We accept that instead of encrypting them: a link expires after an hour, a sent job is deleted at once, a failed one is dropped after an hour, and Compose publishes the Redis port to the host machine only. Encryption would add a key shared by two services, and anyone who could read Redis from inside the network could likely read that key too. Revisit this if Redis moves to a shared or remote host.
+
+Delivery is at least once. A job is marked as sent as soon as SMTP accepts the email, so running it again sends nothing. If the worker dies between those two steps the email repeats, with the same `Message-ID`, so a mail server can recognise the copy.
 
 Changing email takes two links. The current address approves, then the new one confirms, and only then does the account change. Better Auth only runs the approval step for a verified address, so auth refuses `change-email` from an unverified one. Asking to change to an address that already has an account gets the same answer and sends nothing.
 
@@ -127,7 +131,7 @@ Every Dockerfile is multi-stage:
 - `prod-deps` installs production dependencies only
 - `runtime` copies the compiled output, runs as `node`, and listens
 
-Compose starts `auth-migrate` and `api-migrate` after Postgres is healthy, and starts `auth` and `api` only after those jobs succeed. Redis is started with `maxmemory-policy noeviction` so a full memory limit refuses writes instead of evicting queued jobs. HTTP services expose `/health` (the web image checks `/signin`) and Compose waits on those checks. The worker has no port; on `SIGTERM` it finishes the in-flight job and closes its Redis connection, which is the behavior a scheduler needs when it stops a container.
+Compose starts `auth-migrate` and `api-migrate` after Postgres is healthy, and starts `auth` and `api` only after those jobs succeed. Redis is started with `maxmemory-policy noeviction` so a full memory limit refuses writes instead of evicting queued jobs, and with append-only persistence on a named volume so queued jobs survive a restart. HTTP services expose `/health` (the web image checks `/signin`) and Compose waits on those checks. The worker has no port; on `SIGTERM` it finishes the in-flight jobs on both queues and closes its Redis connection, which is the behavior a scheduler needs when it stops a container.
 
 The web image is Debian-based because Next and Tailwind ship glibc binaries. The others are Alpine. Rewrite destinations are fixed when the web image is built: `AUTH_INTERNAL_URL` defaults to `http://auth:4001` and `API_INTERNAL_URL` defaults to `http://api:4000`. The running container also sets `AUTH_INTERNAL_URL` so `proxy.ts` can check the session over the Compose network. The browser never sees those addresses. It calls `/api/auth` and `/backend` on the web origin.
 
