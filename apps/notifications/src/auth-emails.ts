@@ -1,3 +1,5 @@
+import { unknownEmailType } from "./email-worker";
+
 type Recipient = { recipientEmail: string; recipientName: string };
 
 // Job shapes must match what apps/auth queues
@@ -61,5 +63,7 @@ export function buildAuthEmail(d: AuthEmailJob): { subject: string; text: string
           "The link expires in 1 hour and works once. If you didn't ask for this, you can ignore this email.",
         ].join("\n"),
       };
+    default:
+      throw unknownEmailType((d as { type: string }).type);
   }
 }

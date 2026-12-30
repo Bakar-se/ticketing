@@ -137,3 +137,35 @@ it("does not send again when a job that already sent its email runs twice", asyn
   await vi.waitFor(async () => expect(await job.getState()).toBe("completed"), 10_000);
   expect(smtp.state.delivered).toHaveLength(0);
 }, 20_000);
+
+it.each(["notifications", "auth-emails"])("fails an unknown type on %s without sending or retrying", async (queue) => {
+  smtp.release();
+  const target = queue === "notifications" ? notifications : authEmails;
+  const job = await target.add(
+    "brand.new",
+    { ...resetJob, type: "brand.new" },
+    { attempts: 3, backoff: { type: "fixed", delay: 100 } },
+  );
+
+  await vi.waitFor(async () => expect(await job.getState()).toBe("failed"), 10_000);
+  const failed = await target.getJob(job.id!);
+  expect(failed!.failedReason).toBe('unknown email type "brand.new"');
+  expect(failed!.attemptsMade).toBe(1);
+  expect(smtp.state.delivered).toHaveLength(0);
+  await vi.waitFor(() => expect(output).toContain('failed: unknown email type "brand.new"'));
+  expect(output).not.toContain("one-time-secret");
+}, 20_000);
+
+it.each([
+  { job: ticketJob, subject: "[WEB-1] Created: Fix login" },
+  { job: { ...ticketJob, type: "comment.created", commentBody: "Done" }, subject: "[WEB-1] New comment: Fix login" },
+  {
+    job: { type: "project.invite", recipientEmail: "sam@company.com", projectName: "Web app", boardUrl: "http://x" },
+    subject: "You're invited to Web app",
+  },
+])("sends the $job.type email", async ({ job, subject }) => {
+  smtp.release();
+  await notifications.add(job.type, job);
+  await vi.waitFor(() => expect(smtp.state.delivered).toHaveLength(1), 10_000);
+  expect(smtp.state.delivered[0]).toContain(`Subject: ${subject}`);
+}, 20_000);
