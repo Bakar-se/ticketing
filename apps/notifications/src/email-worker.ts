@@ -1,10 +1,17 @@
-import { Worker, type Job } from "bullmq";
+import { UnrecoverableError, Worker, type Job } from "bullmq";
 import type { Redis } from "ioredis";
 import type { Transporter } from "nodemailer";
 
 type Email = { subject: string; text: string };
 
 const SENT = "sent";
+
+// For a type this build doesn't know, which means the worker is older than the
+// service that queued the job. Retries end within seconds, too soon for a deploy
+// to help, so fail at once. Takes the type only: job data can hold one-time links.
+export function unknownEmailType(type: string) {
+  return new UnrecoverableError(`unknown email type "${type}"`);
+}
 
 export function startEmailWorker<T extends { recipientEmail: string }>(
   queue: string,

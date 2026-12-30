@@ -1,7 +1,7 @@
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 import { buildAuthEmail } from "./auth-emails";
-import { startEmailWorker } from "./email-worker";
+import { startEmailWorker, unknownEmailType } from "./email-worker";
 
 // Same shape as the api's job. Deliberately duplicated: no shared package between services.
 // New fields are optional: jobs queued by an older api version may not have them.
@@ -56,10 +56,14 @@ function buildEmail(d: NotificationJob) {
     };
   }
 
-  return {
-    subject: `[${tag}] New comment: ${d.ticketTitle}`,
-    text: `Hi ${d.recipientName}, a comment was added to ${label}:\n\n${d.commentBody ?? ""}`,
-  };
+  if (d.type === "comment.created") {
+    return {
+      subject: `[${tag}] New comment: ${d.ticketTitle}`,
+      text: `Hi ${d.recipientName}, a comment was added to ${label}:\n\n${d.commentBody ?? ""}`,
+    };
+  }
+
+  throw unknownEmailType(d.type);
 }
 
 // BullMQ workers hold blocking Redis calls, so retries per request must be unlimited
